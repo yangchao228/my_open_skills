@@ -89,7 +89,7 @@ See [skills/work/README.md](skills/work/README.md).
 
 Reusable engineering and Agent workflow design.
 
-- [loop-builder](skills/engineering/loop-builder) - turn a rough task into a controllable Agent Loop with evidence gates, feedback signals, stopping rules, and explicit human decisions.
+- [Loop Builder](skills/engineering/README.md#loop-builder) - design a reusable AI agent workflow from a recurring task, with bounded iteration, measurable acceptance criteria, an explicit budget, and stop conditions.
 
 See [skills/engineering/README.md](skills/engineering/README.md).
 
