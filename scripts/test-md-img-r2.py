@@ -125,6 +125,83 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(self.md.read_text(), "![cover](https://cdn.example.com/cover.png)")
         self.connection.assert_not_called()
 
+    def write_map(self, values):
+        path = self.root / "map.json"
+        path.write_text(json.dumps(values))
+        return ("--url-map", str(path))
+
+    def test_mixed_code_and_body_preserve_crlf(self):
+        prefix = (
+            "- ```md\r\n  ![demo](cover.png)\r\n  ```\r\n"
+            "> ~~~\r\n> ![demo](missing.png)\r\n> ~~~\r\n"
+            "<pre><img src='cover.png'></pre>\r\n"
+            "``![demo](cover.png)`` and <code>![demo](cover.png)</code>\r\n"
+        )
+        body = '![a][id]\r\n![b][ID]\r\n[id]: cover.png "keep"\r\n'
+        self.md.write_bytes((prefix + body).encode())
+        url = "https://cdn.example.com/a.png"
+        flags = self.write_map({"cover.png": url})
+        self.assertEqual(self.invoke(*flags), 0)
+        report = json.loads(self.report.read_text())
+        self.assertEqual(report["planned"][0]["lines"], [9, 10])
+        self.assertEqual(len(report["replacements"]), 1)
+        self.assertEqual(self.invoke(*flags, "--apply", "--confirm-write"), 0)
+        self.assertEqual(self.md.read_bytes(), (prefix + body.replace("cover.png", url)).encode())
+        self.assertEqual(self.backup.read_bytes(), (prefix + body).encode())
+        self.connection.assert_not_called()
+
+    def test_aliases_in_map_and_duplicate_keys(self):
+        url = "https://cdn.example.com/one.png"
+        flags = self.write_map({"cover.png": url, "./cover.png": "https://cdn.example.com/two.png"})
+        self.blocked(*flags, "--apply", "--confirm-write")
+        Path(flags[1]).write_text('{"cover.png":"https://a.example/x","cover.png":"https://b.example/y"}')
+        self.blocked(*flags, "--apply", "--confirm-write")
+        flags = self.write_map({"./cover.png": url})
+        self.assertEqual(self.invoke(*flags), 0)
+        self.assertEqual(json.loads(self.report.read_text())["planned"][0]["planned_url"], url)
+        self.assertFalse(self.backup.exists())
+
+    def test_indented_duplicate_definition(self):
+        self.original = '![a][id]\n[id]: cover.png\n  [ID]: cover.png\n'
+        self.md.write_text(self.original)
+        self.blocked(*UPLOAD)
+        self.assertIn("duplicate", self.report.read_text())
+
+    def test_html_paths_and_unrelated_attributes(self):
+        original = '<img data-src="other.png" src="my cover.png" alt="example">'
+        self.md.write_text(original)
+        (self.root / "my cover.png").write_bytes(PNG)
+        url = "https://cdn.example.com/a.png"
+        flags = self.write_map({"my cover.png": url})
+        self.assertEqual(self.invoke(*flags, "--apply", "--confirm-write"), 0)
+        self.assertEqual(self.md.read_text(), original.replace("my cover.png", url))
+        self.connection.assert_not_called()
+
+    def test_invalid_public_base_cannot_leak(self):
+        os.environ["R2_PUBLIC_BASE_URL"] = "https://mock-id:mock-secret@cdn.example.com"
+        self.blocked(*UPLOAD)
+
+    def test_backup_never_reuses_existing_paths(self):
+        self.backup.write_text("first")
+        occupied = self.root / "post.md.bak.1"
+        occupied.symlink_to(self.image)
+        flags = self.write_map({"cover.png": "https://cdn.example.com/a.png"})
+        self.assertEqual(self.invoke(*flags, "--apply", "--confirm-write"), 0)
+        self.assertEqual(self.image.read_bytes(), PNG)
+        self.assertEqual(self.backup.read_text(), "first")
+        self.assertEqual((self.root / "post.md.bak.2").read_text(), self.original)
+        self.assertEqual(json.loads(self.report.read_text())["backup"], "post.md.bak.2")
+
+    def test_changed_inputs_require_new_preview(self):
+        flags = self.write_map({"cover.png": "https://cdn.example.com/a.png"})
+        self.assertEqual(self.invoke(*flags), 0)
+        self.write_map({"cover.png": "https://cdn.example.com/b.png"})
+        self.blocked(*flags, "--apply", "--confirm-write")
+        self.assertEqual(self.invoke(*flags), 0)
+        self.original += "\nNew edit"
+        self.md.write_text(self.original)
+        self.blocked(*flags, "--apply", "--confirm-write")
+
 
 if __name__ == "__main__":
     unittest.main()

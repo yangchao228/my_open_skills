@@ -612,6 +612,10 @@ if ! python3 -B scripts/test-md-img-r2.py; then
   error "Markdown image upload security tests failed"
 fi
 
+if ! python3 -B docs/examples/md-img-r2/first-run.py skills/content/md-img-r2 --check >/dev/null; then
+  error "Markdown image first-run scenarios failed"
+fi
+
 if ! ./scripts/test-clawhub-installed-source.sh; then
   error "ClawHub installed-source fixture tests failed"
 fi

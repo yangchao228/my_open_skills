@@ -2,7 +2,7 @@
   "slug": "md-img-r2",
   "title": "Markdown Images to R2",
   "category": "content",
-  "summary": "Prepare local Markdown images for R2 or S3-compatible public URLs with dry-run planning, explicit upload confirmation, backups, and reports.",
+  "summary": "Check Markdown images locally by line, preview existing URLs offline and back up edits. Upload to R2 or approved S3-compatible storage only after confirmation.",
   "keywords": [
     "Markdown images",
     "Cloudflare R2",
@@ -11,7 +11,8 @@
     "content distribution"
   ],
   "user_needs": [
-    "inspect local image references before publishing Markdown",
+    "find missing or invalid local images by line without setting up R2",
+    "preview image URL replacements offline and keep numbered backups",
     "upload article images to R2 after reviewing a plan",
     "replace local image paths with public URLs safely",
     "prepare image assets for multi-platform content distribution"

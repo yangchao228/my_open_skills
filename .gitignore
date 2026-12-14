@@ -6,6 +6,7 @@
 __pycache__/
 *.py[cod]
 *.md.bak
+*.md.bak.[0-9]*
 *.md.replace-report.json
 
 # Theme 01 local experiments and superseded release plans

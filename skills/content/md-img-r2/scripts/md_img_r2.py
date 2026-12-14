@@ -5,22 +5,24 @@ import argparse
 import datetime as dt
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
-import shutil
-import sys
-import http.client
-import urllib.parse
 import ssl
+import sys
+import urllib.parse
 from pathlib import Path
 
 
-INLINE_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
-HTML_IMAGE_RE = re.compile(r"(<img\b[^>]*?\bsrc\s*=\s*)([\"']?)([^\"'>\s]+)(\2)", re.IGNORECASE)
-IMAGE_REFERENCE_RE = re.compile(r"!\[[^\]]*\]\[([^\]]+)\]")
-REFERENCE_DEF_RE = re.compile(r"^\[([^\]]+)\]\s*:\s*(.+)$", re.MULTILINE)
-REMOTE_PREFIXES = ("http://", "https://", "data:", "mailto:")
+INLINE_IMAGE_RE = re.compile(r"(?<!\\)!\[[^\]\r\n]*\]\(([^)\r\n]*)\)")
+HTML_IMAGE_RE = re.compile(
+    r"""<img\b(?:[^>"']|"[^"]*"|'[^']*')*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^"'<>\s]+))""",
+    re.IGNORECASE,
+)
+IMAGE_REFERENCE_RE = re.compile(r"(?<!\\)!\[([^\]\r\n]*)\]\[([^\]\r\n]*)\]")
+REFERENCE_DEF_RE = re.compile(r"^ {0,3}\[([^\]\r\n]+)\][ \t]*:[ \t]*([^\r\n]*)", re.MULTILINE)
+REMOTE_PREFIXES = ("http://", "https://", "//", "data:", "mailto:")
 
 
 def is_remote(value):
@@ -33,8 +35,8 @@ def split_target(value):
         close = text.find(">")
         if close >= 0:
             return text[1:close].strip(), text[close + 1 :]
-    pieces = text.split(maxsplit=1)
-    return pieces[0], "" if len(pieces) == 1 else " " + pieces[1]
+    raw = text.split(maxsplit=1)[0]
+    return raw, text[len(raw):]
 
 
 def find_markdown_files(target, recursive):
@@ -76,19 +78,76 @@ def replace_spans(text, spans):
     return result
 
 
-def collect_occurrences(markdown_file, text):
-    items = []
-    used_reference_labels = {match.group(1).strip().lower() for match in IMAGE_REFERENCE_RE.finditer(text)}
-    for match in INLINE_IMAGE_RE.finditer(text):
-        raw, tail = split_target(match.group(1))
-        items.append({"kind": "markdown", "start": match.start(1), "end": match.end(1), "raw": raw, "tail": tail})
-    for match in HTML_IMAGE_RE.finditer(text):
-        items.append({"kind": "html", "start": match.start(3), "end": match.end(3), "raw": match.group(3), "tail": ""})
-    for match in REFERENCE_DEF_RE.finditer(text):
-        if match.group(1).strip().lower() not in used_reference_labels:
+def mask_code(text):
+    """Keep character offsets stable so the same spans drive inspection and writing."""
+    def blank(value):
+        return re.sub(r"[^\r\n]", " ", value)
+
+    result = []
+    fence = None
+    for line in text.splitlines(keepends=True):
+        content = re.sub(r"^(?:[ \t]*>[ \t]?)*[ \t]*", "", line)
+        if fence:
+            if re.fullmatch(re.escape(fence[0]) + "{%d,}" % len(fence) + r"\s*", content):
+                fence = None
+            result.append(blank(line))
             continue
-        raw, tail = split_target(match.group(2))
-        items.append({"kind": "reference", "start": match.start(2), "end": match.end(2), "raw": raw, "tail": tail})
+        opening = re.match(r"(?:(?:[-+*]|\d+[.)])\s+)?(`{3,}|~{3,})", content)
+        if opening:
+            fence = opening.group(1)
+        result.append(blank(line) if fence or line.startswith(("    ", "\t")) else line)
+    visible = "".join(result)
+    visible = re.sub(r"<(pre|code)\b[^>]*>.*?</\1\s*>|<!--.*?-->",
+                     lambda m: blank(m.group()), visible, flags=re.I | re.S)
+    return re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)",
+                  lambda m: blank(m.group()), visible, flags=re.S)
+
+
+def collect_occurrences(text, issues):
+    visible = mask_code(text)
+    items = []
+    definitions = {}
+    references = {}
+
+    def line(match):
+        return text.count("\n", 0, match.start()) + 1
+
+    def add(match, kind, group=1, uses=None):
+        start, end = match.span(group)
+        value = text[start:end]
+        location = {"kind": kind, "line": line(match)}
+        if value != match.group(group) or not value.strip():
+            issues.append({**location, "reason": "Ambiguous image markup. Review manually."})
+            return
+        raw, tail = (value, "") if kind == "html" else split_target(value)
+        if not raw or (tail.strip() and not re.fullmatch(r"""(?:".*"|'.*'|\(.*\))""", tail.strip())):
+            issues.append({**location, "source": value, "reason": "Wrap paths in <...> or encode spaces as %20."})
+            return
+        items.append({**location, "raw": raw, "start": start, "end": end,
+                      "tail": tail, "lines": uses or [line(match)]})
+
+    for match in INLINE_IMAGE_RE.finditer(visible):
+        add(match, "markdown")
+    for match in HTML_IMAGE_RE.finditer(visible):
+        add(match, "html", match.lastindex)
+    for match in IMAGE_REFERENCE_RE.finditer(visible):
+        label = match.group(2) or match.group(1)
+        references.setdefault(" ".join(label.casefold().split()), []).append(line(match))
+    for match in REFERENCE_DEF_RE.finditer(visible):
+        definitions.setdefault(" ".join(match.group(1).casefold().split()), []).append(match)
+    for label, uses in references.items():
+        matches = definitions.get(label, [])
+        if len(matches) == 1:
+            add(matches[0], "reference", 2, uses)
+        else:
+            reason = "undefined image reference. Add its definition."
+            if matches:
+                reason = "duplicate definitions on lines " + ", ".join(str(line(m)) for m in matches)
+            issues.append({"kind": "reference", "line": uses[0], "source": label, "reason": reason})
+    items.sort(key=lambda item: item["start"])
+    for left, right in zip(items, items[1:]):
+        if right["start"] < left["end"]:
+            issues.append({"line": right["line"], "reason": "Overlapping image markup. Review manually."})
     return items
 
 
@@ -97,7 +156,13 @@ def report_path(markdown_file):
 
 
 def read_url_map(path):
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    def unique_pairs(pairs):
+        entries = dict(pairs)
+        if len(entries) != len(pairs):
+            raise ValueError("Duplicate URL map keys.")
+        return entries
+
+    payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs)
     if not isinstance(payload, dict):
         raise ValueError("URL map must be a JSON object of local reference to public URL.")
     for target in payload.values():
@@ -133,6 +198,17 @@ def upload_config(args):
         raise ValueError("Upload requires --apply --confirm-upload.")
     account_id = environment_or_arg(args.account_id, "R2_ACCOUNT_ID")
     endpoint = environment_or_arg(args.endpoint, "R2_ENDPOINT")
+    required = {
+        "R2_ACCOUNT_ID or R2_ENDPOINT": account_id or endpoint,
+        "R2_BUCKET": args.bucket or os.getenv("R2_BUCKET"),
+        "R2_PUBLIC_BASE_URL": args.public_base_url or os.getenv("R2_PUBLIC_BASE_URL"),
+        "R2_ACCESS_KEY_ID": os.getenv("R2_ACCESS_KEY_ID"),
+        "R2_SECRET_ACCESS_KEY": os.getenv("R2_SECRET_ACCESS_KEY"),
+    }
+    missing = [name for name, value in required.items() if not value]
+    if missing:
+        raise ValueError("Missing upload settings: " + ", ".join(missing) +
+                         ". Set them securely or use local checks and --url-map offline.")
     if not endpoint and account_id:
         if not re.fullmatch("[a-fA-F0-9]{32}", account_id):
             raise ValueError("Expected a 32-character hexadecimal R2 account ID.")
@@ -143,17 +219,14 @@ def upload_config(args):
     if (not trusted or args.confirm_endpoint) and args.confirm_endpoint != origin:
         raise ValueError("Review the custom HTTPS origin and pass its exact value with --confirm-endpoint.")
     config = {
-        "access_key_id": os.environ.get("R2_ACCESS_KEY_ID"),
-        "secret_access_key": os.environ.get("R2_SECRET_ACCESS_KEY"),
-        "bucket": environment_or_arg(args.bucket, "R2_BUCKET"),
-        "public_base_url": environment_or_arg(args.public_base_url, "R2_PUBLIC_BASE_URL"),
+        "access_key_id": required["R2_ACCESS_KEY_ID"],
+        "secret_access_key": required["R2_SECRET_ACCESS_KEY"],
+        "bucket": required["R2_BUCKET"],
+        "public_base_url": required["R2_PUBLIC_BASE_URL"],
         "endpoint": origin,
         "region": environment_or_arg(args.region, "R2_REGION", "auto"),
         "key_prefix": environment_or_arg(args.key_prefix, "R2_KEY_PREFIX", "md-assets"),
     }
-    missing = [name for name in ("access_key_id", "secret_access_key", "bucket", "public_base_url", "endpoint") if not config[name]]
-    if missing:
-        raise ValueError("Missing upload configuration: " + ", ".join(missing))
     https_url(config["public_base_url"])
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", config["bucket"]):
         raise ValueError("Invalid storage bucket name.")
@@ -236,46 +309,108 @@ def put_object(config, local_file, key):
 
 
 def build_plan(markdown_file, project_root, base_url, prefix):
-    text = markdown_file.read_text(encoding="utf-8")
+    text = markdown_file.read_bytes().decode("utf-8")
     report = {
-        "file": markdown_file.name,
-        "mode": "plan",
-        "project_root": ".",
-        "key_prefix": prefix.strip("/"),
-        "planned": [],
-        "skipped_remote": [],
-        "issues": [],
-        "replacements": [],
+        "file": markdown_file.name, "mode": "plan", "project_root": ".",
+        "key_prefix": prefix.strip("/"), "planned": [], "skipped_remote": [],
+        "issues": [], "replacements": [], "placeholder": not base_url,
     }
     seen = {}
-    for occurrence in collect_occurrences(markdown_file, text):
-        raw = occurrence["raw"]
+    for occurrence in collect_occurrences(text, report["issues"]):
+        raw = occurrence.pop("raw")
+        source = {"kind": occurrence["kind"], "source": raw, "line": occurrence["line"],
+                  "lines": occurrence["lines"]}
         if is_remote(raw):
-            report["skipped_remote"].append({"kind": occurrence["kind"], "source": raw})
+            report["skipped_remote"].append(source)
             continue
-        local_file = normalize_source(markdown_file, raw)
-        if not local_file.is_file():
-            report["issues"].append({"kind": occurrence["kind"], "source": raw, "reason": "local image not found"})
+        try:
+            local_file = normalize_source(markdown_file, raw)
+            if project_root not in local_file.parents:
+                raise ValueError("Image outside project root. Review the path.")
+            if not local_file.is_file():
+                raise ValueError("Local image not found. Restore it or correct the path.")
+            if local_file not in seen:
+                with local_file.open("rb") as stream:
+                    media = image_type(stream.read(16))
+                suffix = ".jpg" if local_file.suffix.lower() == ".jpeg" else local_file.suffix.lower()
+                expected = ".jpg" if media == "image/jpeg" else "." + media.split("/")[1]
+                if suffix and suffix != expected:
+                    raise ValueError(f"Image signature indicates {media}. Check the extension.")
+                seen[local_file] = {"key": object_key(local_file, prefix), "sources": []}
+        except (OSError, RuntimeError):
+            report["issues"].append({**source, "reason": "Cannot read image. Check access and links."})
             continue
-        if project_root not in (local_file, *local_file.parents):
-            report["issues"].append({"kind": occurrence["kind"], "source": raw, "reason": "local image is outside project root"})
+        except ValueError as error:
+            report["issues"].append({**source, "reason": str(error)})
             continue
-        record = seen.setdefault(str(local_file), {"key": object_key(local_file, prefix), "sources": []})
-        record["sources"].append({"kind": occurrence["kind"], "source": raw, "start": occurrence["start"], "end": occurrence["end"], "tail": occurrence["tail"]})
-    for local_path, detail in sorted(seen.items()):
-        report["planned"].append(
-            {
-                "local": str(Path(local_path).relative_to(project_root)) if project_root in (Path(local_path), *Path(local_path).parents) else str(Path(local_path)),
-                "object_key": detail["key"],
-                "planned_url": public_url(base_url, detail["key"]),
-                "occurrences": len(detail["sources"]),
-            }
-        )
-        for source in detail["sources"]:
-            source["local_path"] = local_path
-            source["object_key"] = detail["key"]
-            report["replacements"].append(source)
+        seen[local_file]["sources"].append({**occurrence, "source": raw})
+
+    for local_file, detail in seen.items():
+        lines = sorted(n for item in detail["sources"] for n in item["lines"])
+        report["planned"].append({
+            "local": str(local_file.relative_to(project_root)), "object_key": detail["key"],
+            "planned_url": public_url(base_url, detail["key"]) if base_url else None,
+            "occurrences": len(lines), "lines": lines,
+        })
+        for item in detail["sources"]:
+            report["replacements"].append({**item, "local_path": str(local_file), "object_key": detail["key"]})
     return text, report
+
+
+def resolve_map(report, url_map):
+    # Match ./ and percent-encoded aliases without opening paths supplied by the map.
+    targets_by_source = {}
+    for source, target in url_map.items():
+        key = Path(urllib.parse.unquote(source))
+        targets_by_source.setdefault(key, set()).add(target)
+    groups = {}
+    for item in report["replacements"]:
+        groups.setdefault(item["local_path"], []).append(item)
+    for planned, items in zip(report["planned"], groups.values()):
+        targets = set()
+        for item in items:
+            targets.update(targets_by_source.get(Path(urllib.parse.unquote(item["source"])), ()))
+        if len(targets) != 1:
+            lines = sorted(n for item in items for n in item["lines"])
+            reason = "URL map conflict" if targets else "Missing URL map entry"
+            report["issues"].append({"source": items[0]["source"], "line": lines[0],
+                                     "reason": reason + " on lines " + ", ".join(map(str, lines))})
+            continue
+        planned["planned_url"] = targets.pop()
+        for item in items:
+            item["public_url"] = planned["planned_url"]
+
+
+def check_map_preview(path, original, report, url_map, applying):
+    """Protect an existing preview while keeping direct, explicitly confirmed writes compatible."""
+    inputs = json.dumps([original, url_map, report["planned"]], sort_keys=True)
+    fingerprint = hashlib.sha256(inputs.encode("utf-8")).hexdigest()
+    report["preview_sha256"] = fingerprint
+    if not applying or not path.exists():
+        return
+    try:
+        previous = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        previous = None
+    if not isinstance(previous, dict):
+        raise SystemExit("Cannot read the last report. Preview the URL map again without --apply.")
+    if previous.get("mode") == "preview-url-map" and (
+        previous.get("preview_sha256") != fingerprint or previous.get("issues")
+    ):
+        raise SystemExit("Preview no longer valid. Run --url-map again without --apply and review the changes.")
+
+
+def save_backup(path, original):
+    index = 0
+    while True:
+        backup = Path(str(path) + (".bak" if not index else f".bak.{index}"))
+        try:
+            with backup.open("xb") as output:
+                os.chmod(backup, path.stat().st_mode & 0o777)
+                output.write(original.encode("utf-8"))
+            return backup
+        except FileExistsError:
+            index += 1
 
 
 def apply_plan(markdown_file, original, report, args, url_map):
@@ -287,16 +422,7 @@ def apply_plan(markdown_file, original, report, args, url_map):
         return False
     urls = {}
     if url_map is not None:
-        for replacement in report["replacements"]:
-            mapped = url_map.get(replacement["source"])
-            if not mapped:
-                report["issues"].append({"source": replacement["source"], "reason": "URL map has no replacement"})
-            else:
-                urls[replacement["local_path"]] = mapped
-        if report["issues"]:
-            report["mode"] = "blocked"
-            report["apply_reason"] = "Complete the URL map before rewriting."
-            return False
+        urls = {item["local_path"]: item["public_url"] for item in report["replacements"]}
         report["mode"] = "apply-url-map"
     else:
         try:
@@ -332,9 +458,11 @@ def apply_plan(markdown_file, original, report, args, url_map):
     if updated == original:
         report["apply_reason"] = "No local references required rewriting."
         return True
-    backup = markdown_file.with_suffix(markdown_file.suffix + ".bak")
-    shutil.copy2(markdown_file, backup)
-    markdown_file.write_text(updated, encoding="utf-8")
+    if markdown_file.read_bytes() != original.encode("utf-8"):
+        report["issues"].append({"reason": "Markdown changed during processing. Review a new plan."})
+        return False
+    backup = save_backup(markdown_file, original)
+    markdown_file.write_bytes(updated.encode("utf-8"))
     report["backup"] = str(backup)
     report["apply_reason"] = "Uploaded or mapped public URLs and rewrote local references."
     return True
@@ -350,20 +478,56 @@ def write_report(path, report):
     path.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def print_summary(report):
+    planned = report["planned"]
+    if not (planned or report["skipped_remote"] or report["issues"]):
+        print("  No image references found.")
+    if planned:
+        print(f"  Local files={len(planned)} references={sum(item['occurrences'] for item in planned)} (headers checked, not decoded)")
+        for item in planned:
+            print(f"  Lines {', '.join(map(str, item['lines']))}  {item['local']}")
+        if report["placeholder"]:
+            print("  Local check only. No R2 public base configured. No placeholder links will be used.")
+    for issue in report["issues"]:
+        where = f"Line {issue['line']}  " if "line" in issue else ""
+        print(f"  {where}{issue.get('source', '')}  {issue['reason']}")
+    if report["skipped_remote"]:
+        lines = sorted(n for item in report["skipped_remote"] for n in item["lines"])
+        print("  External or embedded images not verified on lines " + ", ".join(map(str, lines)))
+    if report["mode"] == "preview-url-map":
+        for item in report["replacements"]:
+            if "public_url" in item:
+                print(f"  Line {item['line']}  {item['source']} -> {item['public_url']}")
+    if "backup" in report:
+        print(f"  Original saved as {Path(report['backup']).name}. Copy it back to restore after reviewing edits.")
+    else:
+        print("  Markdown unchanged.")
+    if report.get("apply_reason"):
+        print("  " + report["apply_reason"])
+
+
 def process(markdown_file, args, project_root, base_url, url_map):
     if project_root not in markdown_file.resolve().parents or markdown_file.is_symlink():
         raise SystemExit("Markdown must be inside the reviewed root and cannot be a symlink.")
-    for output in (report_path(markdown_file), markdown_file.with_suffix(markdown_file.suffix + ".bak")):
+    report_file = report_path(markdown_file)
+    if args.url_map and Path(args.url_map).expanduser().resolve() == report_file:
+        raise SystemExit("Keep the URL map in a separate file from the generated report.")
+    for output in (report_file, markdown_file.with_suffix(markdown_file.suffix + ".bak")):
         if output.is_symlink() or (output.exists() and (not output.is_file() or output.stat().st_nlink != 1)):
             raise SystemExit("Unsafe report or backup destination.")
     original, report = build_plan(markdown_file, project_root, base_url, args.key_prefix or os.getenv("R2_KEY_PREFIX", "md-assets"))
+    if url_map is not None:
+        resolve_map(report, url_map)
+        report["mode"] = "preview-url-map"
+        report["placeholder"] = False
+        check_map_preview(report_file, original, report, url_map, args.apply)
     success = True
     if args.apply:
         success = apply_plan(markdown_file, original, report, args, url_map)
-    report_file = report_path(markdown_file)
     write_report(report_file, report)
     print(f"[{'OK' if success and not report['issues'] else 'BLOCKED'}] {markdown_file.name}")
     print(f"  planned={len(report['planned'])} skipped_remote={len(report['skipped_remote'])} issues={len(report['issues'])}")
+    print_summary(report)
     print(f"  report={report_file}")
     return success and not report["issues"]
 
@@ -373,14 +537,14 @@ def parser():
         def error(self, message):
             self.exit(2, "Invalid arguments. Use --help. Supply R2 keys only through the environment.\n")
 
-    result = SafeParser(allow_abbrev=False, description="Plan or explicitly apply Markdown image URL replacements for R2-compatible storage.")
+    result = SafeParser(allow_abbrev=False, description="Check Markdown images locally by line. No R2 account needed. Uploads and edits require confirmation.")
     result.add_argument("target", help="Markdown file or directory")
     result.add_argument("--recursive", action="store_true", help="Process Markdown recursively when target is a directory")
     result.add_argument("--project-root", help="Reviewed root for local images; defaults to the target directory")
     result.add_argument("--apply", action="store_true", help="Allow an upload or a reviewed URL-map rewrite")
     result.add_argument("--confirm-upload", action="store_true", help="Confirm the external upload and Markdown rewrite path")
     result.add_argument("--confirm-write", action="store_true", help="Confirm the URL-map Markdown rewrite path")
-    result.add_argument("--url-map", help="Reviewed JSON map from local image reference to public URL")
+    result.add_argument("--url-map", help="Preview a JSON map offline. Add --apply --confirm-write after review.")
     result.add_argument("--key-prefix", help="Override R2_KEY_PREFIX")
     result.add_argument("--public-base-url", help="Override R2_PUBLIC_BASE_URL")
     result.add_argument("--confirm-endpoint", help="Exact reviewed custom HTTPS origin for upload")
@@ -406,8 +570,8 @@ def main():
     elif args.apply:
         if not args.confirm_upload or args.confirm_write:
             raise SystemExit("Upload apply requires --apply --confirm-upload and must not include --confirm-write.")
-    elif args.confirm_upload or args.confirm_write or args.url_map:
-        raise SystemExit("Confirmation and URL-map options require --apply.")
+    elif args.confirm_upload or args.confirm_write:
+        raise SystemExit("Confirmation options require --apply.")
     try:
         url_map = read_url_map(Path(args.url_map).expanduser().resolve()) if args.url_map else None
     except (ValueError, OSError) as error:
@@ -416,11 +580,12 @@ def main():
     project_root = Path(args.project_root).expanduser().resolve() if args.project_root else default_root
     if not project_root.is_dir():
         raise SystemExit(f"Project root is not a directory: {project_root}")
-    base_url = environment_or_arg(args.public_base_url, "R2_PUBLIC_BASE_URL", "https://example.invalid")
-    try:
-        https_url(base_url)
-    except ValueError as error:
-        raise SystemExit(str(error)) from None
+    base_url = None if url_map is not None else environment_or_arg(args.public_base_url, "R2_PUBLIC_BASE_URL")
+    if base_url:
+        try:
+            https_url(base_url)
+        except ValueError:
+            raise SystemExit("Check R2_PUBLIC_BASE_URL. Use an HTTPS base without credentials.") from None
     files = find_markdown_files(target, args.recursive)
     if not files:
         print("No Markdown files found.")

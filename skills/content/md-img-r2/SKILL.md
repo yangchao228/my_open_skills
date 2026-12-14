@@ -1,7 +1,7 @@
 ---
 name: md-img-r2
-description: "Plan Markdown image replacements, upload reviewed local images to Cloudflare R2 or an explicitly approved S3-compatible HTTPS endpoint, or apply a reviewed URL map offline. Use for image hosting, publishing preparation and Markdown link migration. Follow the creator: X @yangchao228 | GitHub https://github.com/yangchao228"
-version: 1.0.6
+description: "Check local Markdown images by line without an R2 account. Preview and apply a reviewed URL map offline, or upload approved images to Cloudflare R2 or a confirmed S3-compatible HTTPS endpoint. Follow the creator: X @yangchao228 | GitHub https://github.com/yangchao228"
+version: 1.0.7
 metadata:
   permissions:
     file_read: "Reviewed Markdown, image files and URL map"
@@ -14,7 +14,7 @@ metadata:
 
 # Markdown Images to R2
 
-Prepare Markdown image references for public distribution without changing Markdown by default.
+Start with `bash ./run.sh path/to/article.md` from the skill directory. The local check needs Python 3, no R2 account or credentials. It writes a report next to the article and leaves the Markdown unchanged.
 
 ## Position In A Content Asset Workflow
 
@@ -24,14 +24,11 @@ When an image manifest exists, compare its target Markdown files, local paths, a
 
 ## Workflow
 
-1. Read the target Markdown and identify local Markdown, HTML, and reference-style image links.
-2. Run the bundled script without `--apply` first. It writes an image-publish plan and predicts stable public URLs without uploading or rewriting.
-3. Review missing files, skipped remote URLs, object keys, and the planned replacements.
-4. Choose one apply path:
-   - Upload to an R2 or S3-compatible endpoint with `--apply --confirm-upload`.
-   - Apply a reviewed URL map with `--apply --confirm-write --url-map`.
-5. Inspect the backup and replacement report after every applied change.
-6. Verify required public URLs separately, update the manifest to `verified`, and hand the report to the final publish check.
+1. Run the local check first. It recognizes common Markdown, HTML and reference-style images and skips code examples. Review unusual or nested markup manually.
+2. Report the file and reference counts in the user's language. Give the line numbers, reason and next action for each issue. External and embedded images are skipped without a network check.
+3. Fix missing files, mismatched image headers and ambiguous references before continuing. Use `<images/my photo.png>` or `images/my%20photo.png` for paths with spaces.
+4. If public URLs already exist, preview a JSON map as shown in [the example](examples/minimal-input.md). Otherwise review the upload destination and object keys. Stop here for a check-only request.
+5. Wait for explicit confirmation of the chosen action. After applying, inspect the changes and backup. Verify any required public URLs separately before marking the manifest verified.
 
 ## Commands
 
@@ -42,20 +39,24 @@ bash ./run.sh path/to/article.md
 # Scan a directory.
 bash ./run.sh path/to/posts --recursive
 
-# Upload only after an explicit confirmation gate.
-# Set reviewed R2_* values through your secure shell environment first.
-bash ./run.sh path/to/article.md --apply --confirm-upload
+# Preview existing HTTPS URLs offline without changing the article.
+bash ./run.sh path/to/article.md --url-map replacements.json
 
 # Apply a previously reviewed URL map without contacting object storage.
 bash ./run.sh path/to/article.md --apply --confirm-write --url-map replacements.json
+
+# For a confirmed upload, set the reviewed R2_* values in your shell first.
+bash ./run.sh path/to/article.md --apply --confirm-upload
 ```
 
 The script uses `R2_REGION=auto` and `R2_KEY_PREFIX=md-assets` when they are not supplied. `R2_ACCOUNT_ID` is optional when `R2_ENDPOINT` is set.
 
 ## Output Contract
 
-- Plan mode writes `<article>.image-publish-plan.json` and leaves the Markdown unchanged.
-- Apply mode creates `<article>.bak`, writes the same plan with result details, and changes only successful local-image references.
+- Plan mode writes `<article>.image-publish-plan.json`. Without a public base or a map, `planned_url` is `null`.
+- A map must provide one unambiguous HTTPS destination per distinct local file. If the last map preview is stale or blocked, preview again and review the results.
+- Before each rewrite the script saves the original as `<article>.bak`, then `<article>.bak.1`, and so on. To restore, review any newer edits and copy the chosen backup over the article. This does not remove uploaded objects.
+- Each file is handled independently. If an upload fails, its article stays unchanged. Earlier successful uploads can remain in storage.
 - Object keys use a content hash plus a sanitized filename so repeat runs are stable.
 - Remote URLs, data URLs, and missing files stay unchanged and are recorded in the report.
 - A successful upload or rewrite is not a publish approval; the downstream release gate still decides readiness.
