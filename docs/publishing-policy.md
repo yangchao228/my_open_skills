@@ -36,6 +36,10 @@ existing releases. Remove a Skill from that list and declare
 `public_language: "en"` when it receives a material update. New public Skills
 must use English unless the publishing policy records a deliberate exception.
 
+The WorkBuddy edition of [Xingzhi Markdown Image Checker](../workbuddy/md-img-r2/README.md)
+retains its Chinese user guidance and bilingual listing fields for that channel.
+Its offline runtime, tests and release files live outside the ClawHub catalog.
+
 ## Do Not Publish
 
 Do not publish:

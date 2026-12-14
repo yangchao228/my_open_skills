@@ -318,3 +318,16 @@ Build `my_open_skills` into a public, categorized AI Agent Skills library, and v
 - 2026-07-14: Continued Theme 01 through formal long-form image production. Reused Open Weave as a shared visual master, rendered two 1600×900 WeChat diagrams and two 1080×1440 Zhihu diagrams, inserted all four with relative Markdown paths and ALT text, and produced two `md-img-r2` plans totaling four images with zero issues and no external writes.
 - 2026-07-14: Completed the publish-ready card image pipeline. Added `cards-to-images`; made `long-to-cards` default to `publish_ready`; routed Xiaohongshu, WeChat inline cards, Zhihu Idea, and generic carousels through real local image production, per-image QA, a cards manifest, and human confirmation. Forward-testing Theme 01 found and fixed mixed-font missing glyphs on cards 4 and 5, preserved the other six card checksums, refreshed the eight-image R2 plan with zero issues, and passed single-skill validation, JSON checks, image-dimension checks, `./scripts/validate-skills.sh`, and `git diff --check`. No R2 upload, URL rewrite, platform publishing, commit, or push was performed.
 - 2026-07-14: Completed the Theme 01 asset-matrix refresh. Added a three-image `wechat-inline` package and a five-image Zhihu Idea package, each with real local PNGs, per-image QA, and a Cards Manifest; rebuilt the eight Xiaohongshu promotion cards around four real release forms, twenty formal images, four manifests, two production branches, conditional R2 handling, and a copyable reproduction prompt. QA caught and fixed connector crossings, a WeChat safe-area overflow, and mixed-font missing glyphs before all sixteen card-branch images passed. Refreshed the Xiaohongshu R2 plan with `planned=8`, `issues=0`, and no external writes. Repository, JSON, YAML, image-count, dimension, and diff validation all passed. External upload, Markdown URL rewrite, article insertion, platform publishing, commit, and push remain untouched.
+
+## 2026-12-14 · 接收 WorkBuddy 图片助手免费版 1.2.0
+
+- [x] 核对 1.1.1 原工作树和 1.2.0 实测包，只接收免费运行文件、测试和可公开素材。
+- [x] 在本仓库恢复独立构建与验收，保留其他渠道版本，记录免费版与 Pro 的分工。
+- [x] 在干净目录重建，核对实测哈希、映射及防覆盖，复跑仓库校验。
+- [x] 对照原技能的更新进度，区分本地安装包、已填表单和可恢复草稿。禁止提交审核、发布或重复建技能。
+
+### Review · WorkBuddy 图片助手 1.2.0
+
+[免费版](workbuddy/md-img-r2/README.zh-CN.md) 可在本仓独立构建，Pro 保持私有。修复 4 类问题后，修订包 `56a39cb34ffd…` 通过 21 项离线测试。WorkBuddy 5.13.1 实测两种映射的预览、确认另存、重复预览防覆盖和直链冲突，原稿未改。ClawHub 图片助手 13 项、SkillHub 20 项及全仓校验通过，其他渠道未更新。
+
+原技能线上版本仍为 1.1.1。1.2.0 免费更新表单已核对至最后一步，无独立保存按钮，未确认可跨会话恢复。保留[上架说明](workbuddy/md-img-r2/上架说明.md)和[验收记录](workbuddy/md-img-r2/verification.md)，未提审、未发布。

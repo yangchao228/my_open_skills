@@ -1,0 +1,12 @@
+{
+  "slug": "xingzhi-md-img-r2",
+  "title": "Xingzhi Markdown Image Checker",
+  "source_dir": "workbuddy/md-img-r2/xingzhi-md-img-r2",
+  "derived_from": "skills/content/md-img-r2",
+  "entry": "SKILL.md",
+  "platform": "WorkBuddy",
+  "price": 0,
+  "status": "draft",
+  "version": "1.2.0",
+  "derived_version": "1.0.7"
+}
