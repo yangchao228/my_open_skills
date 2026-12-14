@@ -14,10 +14,10 @@ Target file: `article.md`
 ![Existing](https://img.example.com/already-public.png)
 ```
 
-Run the first inspection without external writes:
+Place three sample images at the referenced paths. Run the first inspection without external writes:
 
 ```bash
-./run.sh article.md
+bash ./run.sh article.md
 ```
 
 For a reviewed local replacement test, create `replacements.json`:
@@ -33,5 +33,5 @@ For a reviewed local replacement test, create `replacements.json`:
 Then apply only after reviewing that map:
 
 ```bash
-./run.sh article.md --apply --confirm-write --url-map replacements.json
+bash ./run.sh article.md --apply --confirm-write --url-map replacements.json
 ```

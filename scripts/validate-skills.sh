@@ -555,9 +555,17 @@ scan_results="/tmp/my-open-skills-validate-scan.txt"
 build_scan_list "$public_scan_files" "${scan_targets[@]}"
 build_scan_list "$credential_scan_files" README.md README.zh-CN.md CONTEXT.md docs/catalog.md config skills
 
+# Match dotenv files and references without matching Python's os.environ.
+if find skills -name '.env' -o -name '.env.*' | grep -q .; then
+  error "Remove dotenv files from public skill directories"
+fi
+if scan_list_for_pattern regex '\.env([^[:alnum:]_]|$)' "$public_scan_files" "$scan_results"; then
+  error "Forbidden dotenv reference in public files"
+  cut -d: -f1,2 "$scan_results" >&2
+fi
+
 for pattern in \
   '/Users/yangchao/' \
-  '.env' \
   'CF_R2_SECRET_ACCESS_KEY' \
   'token' \
   'password' \
@@ -599,6 +607,10 @@ do
     error "$release_script must be executable"
   fi
 done
+
+if ! python3 -B scripts/test-md-img-r2.py; then
+  error "Markdown image upload security tests failed"
+fi
 
 if ! ./scripts/test-clawhub-installed-source.sh; then
   error "ClawHub installed-source fixture tests failed"

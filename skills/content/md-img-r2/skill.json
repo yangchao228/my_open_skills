@@ -20,5 +20,6 @@
   "entry": "SKILL.md",
   "package_strategy": "on-demand",
   "package_format": "skill",
-  "status": "ready"
+  "status": "ready",
+  "public_language": "en"
 }

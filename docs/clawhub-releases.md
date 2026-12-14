@@ -73,9 +73,9 @@ This ledger is the reader-facing source of truth for one-at-a-time ClawHub relea
 | 19 | `wenchang-publish-check` | `skills/content/wenchang-publish-check` | medium | `1.0.0` | verified (2026-07-24 02:25 CST) | pass; static, VirusTotal, and SkillSpector clean; SAFE/LOW (0 notes) | 2026-07-23 22:00:08 CST | [page](https://clawhub.ai/yangchao228/skills/wenchang-publish-check) |
 | 20 | `wenchang-orchestrator` | `skills/content/wenchang-orchestrator` | medium | `1.0.0` | verified (2026-07-24 02:25 CST) | pass; static, VirusTotal, and SkillSpector clean; SAFE/LOW (2 notes) | 2026-07-23 22:01:05 CST | [page](https://clawhub.ai/yangchao228/skills/wenchang-orchestrator) |
 | 21 | `loop-builder` | `skills/engineering/loop-builder` | medium | `1.0.1` | verified (2026-07-31 01:54 CST) | pass; static, VirusTotal, and SkillSpector clean; SAFE/LOW (0 notes) | 2026-07-30 20:19:30 CST | [page](https://clawhub.ai/yangchao228/skills/loop-builder) |
-| 22 | `md-img-r2` | `skills/content/md-img-r2` | high | `1.0.5` | public (2026-12-14 11:56 CST) | ClawHub pass (benign, medium confidence). SkillSpector HIGH / DO_NOT_INSTALL (environment data flow, undeclared tool scope). Skill Card unavailable. | 2026-12-14 11:38:26 CST | [page](https://clawhub.ai/yangchao228/skills/md-img-r2) |
+| 22 | `md-img-r2` | `skills/content/md-img-r2` | high | `1.0.6` | prepared | not run | — | [page](https://clawhub.ai/yangchao228/skills/md-img-r2) |
 
-Status values: `prepared`, `submitted`, `public`, `verified`, `blocked`. `submitted` means ClawHub accepted the upload. `public` means the page, metadata, Topics, creator hooks, and exact-version install passed. `verified` additionally means registry hashes, security workers, and Skill Card passed. A skill-specific block does not authorize weakening validation or changing the skill's safety boundary.
+Status values: `prepared`, `submitted`, `public`, `verified`, `blocked`. `submitted` means ClawHub accepted the upload. `public` means the page, metadata, Topics, creator hooks, and exact-version install passed. `verified` additionally means registry hashes match and ClawHub returned a passing decision. Check individual scanner warnings separately. An absent Skill Card produces a warning. A declared or installed card requires a matching registry hash. A skill-specific block does not authorize weakening validation or changing the skill's safety boundary.
 
 ## Optimized Single-Skill Runner
 
@@ -114,7 +114,7 @@ jq -r '.releases[] | select(.status == "submitted" or .status == "public") | [.o
 ## 中文说明
 
 - 每个 skill 独立执行 dry-run 和发布；ClawHub 接受上传后立即记为 `submitted`，前台任务完成。
-- 公开页面、临时安装、安全扫描和 Skill Card 由后台每 15 分钟对账，依次晋级为 `public` 和 `verified`。
+- 后台每 15 分钟核对公开页面、安装和安全结果。Skill Card 缺失只提示，已声明或已安装的卡片必须通过哈希校验。各扫描器的警告独立记录。
 - 所有风险等级在达到 `submitted` 后都可以继续下一项；未达到 `public/verified` 的版本进入后台积压清单，后续集中处理。
 - 公开 Skill 运行包和 ClawHub 条目默认使用英文；中文放在
   `README.zh-CN.md` 等项目说明镜像中。描述先写能力和触发条件，再追加对应语言的

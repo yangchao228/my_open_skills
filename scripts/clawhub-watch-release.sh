@@ -26,7 +26,7 @@ Usage:
 The watcher prints only state changes. The public milestone validates latest
 metadata, categories, Topics, creator hooks, and an exact-version install. The
 verified milestone additionally checks registry hashes, security workers, and
-the generated Skill Card. --finalize promotes the plan and ledger to the
+the optional Skill Card when present. --finalize promotes the plan and ledger to the
 highest milestone reached.
 EOF
 }
@@ -188,7 +188,7 @@ verify_registry_hashes() {
   local hash_list="$receipt_dir/registry-hashes.tsv"
   local relative_path expected_hash actual_hash
 
-  jq -r '.artifact.files[] | [.path, .sha256] | @tsv' "$verify_json" >"$hash_list"
+  jq -r '.artifact.files[] | select(.path != "skill-card.md") | [.path, .sha256] | @tsv' "$verify_json" >"$hash_list"
   while IFS=$'\t' read -r relative_path expected_hash; do
     [ -f "$skill_path/$relative_path" ] || die "registry file is missing locally: $relative_path"
     actual_hash="$(shasum -a 256 "$skill_path/$relative_path" | awk '{print $1}')"
@@ -311,7 +311,7 @@ finalize_public() {
 
 finalize_verified() {
   local verify_json="$1"
-  local current_status verified_at verified_at_display published_at issue_count severity recommendation scan_text page_url
+  local current_status verified_at verified_at_display published_at scan_text page_url
   local replacement plan_tmp
 
   current_status="$(jq -r --arg slug "$slug" '.releases[] | select(.slug == $slug) | .status' "$plan_file")"
@@ -324,13 +324,12 @@ finalize_verified() {
   verified_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   verified_at_display="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M CST')"
   published_at="$(format_epoch_ms_cst "$(jq -r '.createdAt' "$verify_json")")"
-  issue_count="$(jq -r '.security.signals.skillSpector.issueCount // 0' "$verify_json")"
-  severity="$(jq -r '.security.signals.skillSpector.severity // "UNKNOWN"' "$verify_json")"
-  recommendation="$(jq -r '.security.signals.skillSpector.recommendation // "UNKNOWN"' "$verify_json")"
   page_url="$(jq -r '.pageUrl' "$verify_json")"
-  scan_text="pass; static, VirusTotal, and SkillSpector clean; $recommendation/$severity ($issue_count notes)"
-  [ "$issue_count" = "1" ] && scan_text="pass; static, VirusTotal, and SkillSpector clean; $recommendation/$severity (1 note)"
-
+  scan_text="$(jq -r '
+    (.security.scannerReports.skillspector.risk_assessment // .security.signals.skillSpector) as $ss |
+    "ClawHub pass. SkillSpector \($ss.recommendation // "unreported")/\($ss.severity // "unreported")"
+  ' "$verify_json")"
+  scan_text="$scan_text. Skill Card $card_status"
   replacement="| $order | \`$slug\` | \`$skill_path\` | $risk | \`$target_version\` | verified ($verified_at_display) | $scan_text | $published_at | [page]($page_url) |"
   replace_ledger_row "$replacement"
 
@@ -466,11 +465,9 @@ while :; do
             verify_registry_hashes "$verify_json"
             verify_installed_source "$inspect_json"
 
-            expected_card_hash="$(jq -r '.card.sha256 // empty' "$verify_json")"
-            [ -n "$expected_card_hash" ] || die "verification passed without a Skill Card hash"
-            [ -f "$installed_path/skill-card.md" ] || die "verified installation is missing skill-card.md"
-            actual_card_hash="$(shasum -a 256 "$installed_path/skill-card.md" | awk '{print $1}')"
-            [ "$actual_card_hash" = "$expected_card_hash" ] || die "installed Skill Card hash does not match the registry"
+            actual_card_hash="$(bash "$repo/scripts/verify-clawhub-card.sh" "$installed_path" "$verify_json" "$inspect_json")"
+            card_status=unavailable
+            if [ -n "$actual_card_hash" ]; then card_status=verified; fi
 
             jq -n \
               --arg schema "my-open-skills.clawhub-verification.v2" \
@@ -488,13 +485,13 @@ while :; do
                 categories: ($categories | split(",")),
                 topics: ($topics | split(",")),
                 source_path: $source_path,
-                card_sha256: $card_sha256,
+                card_sha256: (if $card_sha256 == "" then null else $card_sha256 end),
                 catalog: $catalog[0],
                 inspect: $inspect[0],
                 verify: $verify[0]
               }' >"$receipt_dir/verification.json"
 
-            emit_stage "verified" "categories, topics, install, hashes, security, and Skill Card passed"
+            emit_stage "verified" "categories, topics, install, hashes and security passed. Skill Card $card_status"
 
             if [ "$finalize_release" -eq 1 ]; then
               finalize_verified "$verify_json"

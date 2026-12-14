@@ -6,14 +6,13 @@ import datetime as dt
 import hashlib
 import hmac
 import json
-import mimetypes
 import os
 import re
 import shutil
 import sys
-import urllib.error
+import http.client
 import urllib.parse
-import urllib.request
+import ssl
 from pathlib import Path
 
 
@@ -101,9 +100,12 @@ def read_url_map(path):
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("URL map must be a JSON object of local reference to public URL.")
-    for source, target in payload.items():
-        if not isinstance(source, str) or not isinstance(target, str) or not target.startswith(("http://", "https://")):
-            raise ValueError("Every URL map entry must use a string source and an http or https public URL.")
+    for target in payload.values():
+        if not isinstance(target, str) or not re.fullmatch(r"""https://[^\s<>"'()]+""", target):
+            raise ValueError("Expected an HTTPS URL safe for Markdown and HTML.")
+        parsed = urllib.parse.urlsplit(target)
+        if not parsed.hostname or parsed.username is not None or parsed.port == 0:
+            raise ValueError("Every URL map entry must use a string source and an HTTPS public URL.")
     return payload
 
 
@@ -111,23 +113,52 @@ def environment_or_arg(value, name, default=None):
     return value or os.getenv(name) or default
 
 
+R2_HOST = re.compile(r"[a-f0-9]{32}(?:[.](?:eu|fedramp))?[.]r2[.]cloudflarestorage[.]com")
+DNS_NAME = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}")
+
+
+def https_url(value, origin_only=False):
+    if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?(?:/[a-zA-Z0-9._~%/-]*)?", value):
+        raise ValueError("Use an HTTPS DNS address without credentials, query or fragment.")
+    url = urllib.parse.urlsplit(value)
+    if not url.hostname or not DNS_NAME.fullmatch(url.hostname) or url.port == 0:
+        raise ValueError("Invalid HTTPS hostname or port.")
+    if origin_only and url.path not in ("", "/"):
+        raise ValueError("Upload endpoint must be an origin without a path.")
+    return url
+
+
 def upload_config(args):
+    if not args.apply or not args.confirm_upload or args.confirm_write or args.url_map:
+        raise ValueError("Upload requires --apply --confirm-upload.")
     account_id = environment_or_arg(args.account_id, "R2_ACCOUNT_ID")
     endpoint = environment_or_arg(args.endpoint, "R2_ENDPOINT")
     if not endpoint and account_id:
+        if not re.fullmatch("[a-fA-F0-9]{32}", account_id):
+            raise ValueError("Expected a 32-character hexadecimal R2 account ID.")
         endpoint = f"https://{account_id}.r2.cloudflarestorage.com"
+    url = https_url(endpoint or "", origin_only=True)
+    origin = "https://" + url.netloc.lower()
+    trusted = R2_HOST.fullmatch(url.hostname) and url.port in (None, 443)
+    if (not trusted or args.confirm_endpoint) and args.confirm_endpoint != origin:
+        raise ValueError("Review the custom HTTPS origin and pass its exact value with --confirm-endpoint.")
     config = {
-        "access_key_id": environment_or_arg(args.access_key_id, "R2_ACCESS_KEY_ID"),
-        "secret_access_key": environment_or_arg(args.secret_access_key, "R2_SECRET_ACCESS_KEY"),
+        "access_key_id": os.environ.get("R2_ACCESS_KEY_ID"),
+        "secret_access_key": os.environ.get("R2_SECRET_ACCESS_KEY"),
         "bucket": environment_or_arg(args.bucket, "R2_BUCKET"),
         "public_base_url": environment_or_arg(args.public_base_url, "R2_PUBLIC_BASE_URL"),
-        "endpoint": endpoint,
+        "endpoint": origin,
         "region": environment_or_arg(args.region, "R2_REGION", "auto"),
         "key_prefix": environment_or_arg(args.key_prefix, "R2_KEY_PREFIX", "md-assets"),
     }
     missing = [name for name in ("access_key_id", "secret_access_key", "bucket", "public_base_url", "endpoint") if not config[name]]
     if missing:
         raise ValueError("Missing upload configuration: " + ", ".join(missing))
+    https_url(config["public_base_url"])
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", config["bucket"]):
+        raise ValueError("Invalid storage bucket name.")
+    if not re.fullmatch(r"[A-Za-z0-9-]+", config["region"]):
+        raise ValueError("Invalid storage region.")
     return config
 
 
@@ -169,29 +200,42 @@ def signed_headers(url, access_key_id, secret_access_key, region, content_type, 
     }
 
 
+def image_type(payload):
+    for marker, media in ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"),
+                          (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif")):
+        if payload.startswith(marker):
+            return media
+    if payload.startswith(b"RIFF") and payload[8:12] == b"WEBP":
+        return "image/webp"
+    if payload[4:12] in (b"ftypavif", b"ftypavis"):
+        return "image/avif"
+    raise ValueError("Unsupported image signature. Use PNG, JPEG, GIF, WebP or AVIF.")
+
+
 def put_object(config, local_file, key):
     payload = local_file.read_bytes()
-    content_type = mimetypes.guess_type(str(local_file))[0] or "application/octet-stream"
-    object_path = "/" + urllib.parse.quote(config["bucket"], safe="-_.~") + "/" + urllib.parse.quote(key, safe="/-_.~")
-    target_url = config["endpoint"].rstrip("/") + object_path
-    request = urllib.request.Request(
-        target_url,
-        data=payload,
-        headers=signed_headers(target_url, config["access_key_id"], config["secret_access_key"], config["region"], content_type, payload),
-        method="PUT",
-    )
+    content_type = image_type(payload)
+    if not key.split("/")[-1].startswith(hashlib.sha256(payload).hexdigest()[:16] + "-"):
+        raise ValueError("Image changed after planning. Review a new plan.")
+    path = "/" + config["bucket"] + "/" + urllib.parse.quote(key, safe="/-_.~")
+    url = https_url(config["endpoint"], origin_only=True)
+    headers = signed_headers(config["endpoint"] + path, config["access_key_id"],
+                             config["secret_access_key"], config["region"], content_type, payload)
+    # One TLS connection to the reviewed origin. Never forward a signed PUT on redirect.
+    connection = http.client.HTTPSConnection(url.hostname, url.port, timeout=120, context=ssl.create_default_context())
     try:
-        with urllib.request.urlopen(request, timeout=120) as response:
-            if response.status >= 300:
-                raise RuntimeError(f"Unexpected upload status: {response.status}")
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"Upload failed with HTTP {exc.code}") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"Upload connection failed: {exc.reason}") from exc
+        connection.request("PUT", path, body=payload, headers=headers)
+        status = connection.getresponse().status
+        if not 200 <= status < 300:
+            raise RuntimeError(f"Upload failed with HTTP {status}. Redirects are disabled.")
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        raise RuntimeError("Upload failed. Check the HTTPS endpoint and credentials.") from exc
+    finally:
+        connection.close()
     return public_url(config["public_base_url"], key)
 
 
-def build_plan(markdown_file, project_root, allow_outside_root, base_url, prefix):
+def build_plan(markdown_file, project_root, base_url, prefix):
     text = markdown_file.read_text(encoding="utf-8")
     report = {
         "file": markdown_file.name,
@@ -213,7 +257,7 @@ def build_plan(markdown_file, project_root, allow_outside_root, base_url, prefix
         if not local_file.is_file():
             report["issues"].append({"kind": occurrence["kind"], "source": raw, "reason": "local image not found"})
             continue
-        if not allow_outside_root and project_root not in (local_file, *local_file.parents):
+        if project_root not in (local_file, *local_file.parents):
             report["issues"].append({"kind": occurrence["kind"], "source": raw, "reason": "local image is outside project root"})
             continue
         record = seen.setdefault(str(local_file), {"key": object_key(local_file, prefix), "sources": []})
@@ -235,6 +279,8 @@ def build_plan(markdown_file, project_root, allow_outside_root, base_url, prefix
 
 
 def apply_plan(markdown_file, original, report, args, url_map):
+    if not args.apply or (url_map is not None and (not args.confirm_write or args.confirm_upload)):
+        raise ValueError("Missing explicit write confirmation.")
     if report["issues"]:
         report["mode"] = "blocked"
         report["apply_reason"] = "Resolve all issues before any upload or rewrite."
@@ -255,10 +301,16 @@ def apply_plan(markdown_file, original, report, args, url_map):
     else:
         try:
             config = upload_config(args)
+            for item in report["planned"]:
+                if ".." in item["object_key"].split("/") or "." in item["object_key"].split("/"):
+                    raise ValueError("Invalid object key prefix.")
+            for item in report["replacements"]:
+                with Path(item["local_path"]).open("rb") as stream:
+                    image_type(stream.read(16))
         except ValueError as error:
             report["issues"].append({"reason": str(error)})
             report["mode"] = "blocked"
-            report["apply_reason"] = "Supply the required upload configuration before uploading or rewriting."
+            report["apply_reason"] = "Resolve the reported issue before uploading or rewriting."
             return False
         report["mode"] = "apply-upload"
         uploaded = {}
@@ -267,7 +319,7 @@ def apply_plan(markdown_file, original, report, args, url_map):
             if local_path not in uploaded:
                 try:
                     uploaded[local_path] = put_object(config, Path(local_path), replacement["object_key"])
-                except RuntimeError as error:
+                except (RuntimeError, ValueError) as error:
                     report["issues"].append({"source": replacement["source"], "reason": str(error)})
                     report["apply_reason"] = "One or more uploads failed; Markdown was left unchanged."
                     return False
@@ -299,41 +351,52 @@ def write_report(path, report):
 
 
 def process(markdown_file, args, project_root, base_url, url_map):
-    original, report = build_plan(markdown_file, project_root, args.allow_outside_root, base_url, args.key_prefix or os.getenv("R2_KEY_PREFIX", "md-assets"))
+    if project_root not in markdown_file.resolve().parents or markdown_file.is_symlink():
+        raise SystemExit("Markdown must be inside the reviewed root and cannot be a symlink.")
+    for output in (report_path(markdown_file), markdown_file.with_suffix(markdown_file.suffix + ".bak")):
+        if output.is_symlink() or (output.exists() and (not output.is_file() or output.stat().st_nlink != 1)):
+            raise SystemExit("Unsafe report or backup destination.")
+    original, report = build_plan(markdown_file, project_root, base_url, args.key_prefix or os.getenv("R2_KEY_PREFIX", "md-assets"))
     success = True
     if args.apply:
         success = apply_plan(markdown_file, original, report, args, url_map)
     report_file = report_path(markdown_file)
     write_report(report_file, report)
-    print(f"[OK] {markdown_file.name}")
+    print(f"[{'OK' if success and not report['issues'] else 'BLOCKED'}] {markdown_file.name}")
     print(f"  planned={len(report['planned'])} skipped_remote={len(report['skipped_remote'])} issues={len(report['issues'])}")
     print(f"  report={report_file}")
     return success and not report["issues"]
 
 
 def parser():
-    result = argparse.ArgumentParser(description="Plan or explicitly apply Markdown image URL replacements for R2-compatible storage.")
+    class SafeParser(argparse.ArgumentParser):
+        def error(self, message):
+            self.exit(2, "Invalid arguments. Use --help. Supply R2 keys only through the environment.\n")
+
+    result = SafeParser(allow_abbrev=False, description="Plan or explicitly apply Markdown image URL replacements for R2-compatible storage.")
     result.add_argument("target", help="Markdown file or directory")
     result.add_argument("--recursive", action="store_true", help="Process Markdown recursively when target is a directory")
     result.add_argument("--project-root", help="Reviewed root for local images; defaults to the target directory")
-    result.add_argument("--allow-outside-root", action="store_true", help="Allow local images outside the reviewed project root")
     result.add_argument("--apply", action="store_true", help="Allow an upload or a reviewed URL-map rewrite")
     result.add_argument("--confirm-upload", action="store_true", help="Confirm the external upload and Markdown rewrite path")
     result.add_argument("--confirm-write", action="store_true", help="Confirm the URL-map Markdown rewrite path")
     result.add_argument("--url-map", help="Reviewed JSON map from local image reference to public URL")
     result.add_argument("--key-prefix", help="Override R2_KEY_PREFIX")
     result.add_argument("--public-base-url", help="Override R2_PUBLIC_BASE_URL")
+    result.add_argument("--confirm-endpoint", help="Exact reviewed custom HTTPS origin for upload")
     result.add_argument("--endpoint", help="Override R2_ENDPOINT")
     result.add_argument("--account-id", help="Override R2_ACCOUNT_ID")
     result.add_argument("--bucket", help="Override R2_BUCKET")
-    result.add_argument("--access-key-id", help="Override R2_ACCESS_KEY_ID")
-    result.add_argument("--secret-access-key", help="Override R2_SECRET_ACCESS_KEY")
     result.add_argument("--region", help="Override R2_REGION")
     return result
 
 
 def main():
     args = parser().parse_args()
+    if args.confirm_endpoint and not (args.apply and args.confirm_upload and not args.url_map):
+        raise SystemExit("--confirm-endpoint requires upload mode.")
+    if Path(args.target).expanduser().is_symlink():
+        raise SystemExit("Choose a real Markdown file or directory.")
     target = Path(args.target).expanduser().resolve()
     if not target.exists():
         raise SystemExit(f"Target not found: {target}")
@@ -345,12 +408,19 @@ def main():
             raise SystemExit("Upload apply requires --apply --confirm-upload and must not include --confirm-write.")
     elif args.confirm_upload or args.confirm_write or args.url_map:
         raise SystemExit("Confirmation and URL-map options require --apply.")
-    url_map = read_url_map(Path(args.url_map).expanduser().resolve()) if args.url_map else None
+    try:
+        url_map = read_url_map(Path(args.url_map).expanduser().resolve()) if args.url_map else None
+    except (ValueError, OSError) as error:
+        raise SystemExit("Invalid URL map. Supply a readable JSON object with HTTPS targets.") from error
     default_root = target if target.is_dir() else target.parent
     project_root = Path(args.project_root).expanduser().resolve() if args.project_root else default_root
     if not project_root.is_dir():
         raise SystemExit(f"Project root is not a directory: {project_root}")
     base_url = environment_or_arg(args.public_base_url, "R2_PUBLIC_BASE_URL", "https://example.invalid")
+    try:
+        https_url(base_url)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
     files = find_markdown_files(target, args.recursive)
     if not files:
         print("No Markdown files found.")

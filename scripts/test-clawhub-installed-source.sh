@@ -94,4 +94,18 @@ assert_error_contains \
   "installed source paths differ from the registry manifest" \
   "$fixture_root/extra-path.error.txt"
 
+card_check="$repo/scripts/verify-clawhub-card.sh"
+printf '{}' >"$fixture_root/empty.json"
+printf '{"card":{"sha256":"%s"}}' "$card_hash" >"$fixture_root/card.json"
+check_card() {
+  bash "$card_check" "$installed_skill" "$1" "$fixture_root/empty.json"
+}
+[ "$(check_card "$fixture_root/card.json")" = "$card_hash" ] || fail "valid card"
+printf 'changed' >>"$installed_skill/skill-card.md"
+if check_card "$fixture_root/card.json" 2>/dev/null; then fail "changed card"; fi
+mv "$installed_skill/skill-card.md" "$fixture_root/saved-card"
+if check_card "$fixture_root/card.json" 2>/dev/null; then fail "missing declared card"; fi
+check_card "$fixture_root/empty.json" 2>"$fixture_root/warning"
+assert_error_contains 'optional Skill Card unavailable' "$fixture_root/warning"
+
 printf 'ClawHub installed-source fixture tests passed\n'
