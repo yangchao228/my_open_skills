@@ -648,8 +648,8 @@
       "path": "skills/content/md-img-r2",
       "display_name": "Markdown Images to R2",
       "risk": "high",
-      "status": "planned",
-      "remote_latest_version": "1.0.4",
+      "status": "public",
+      "remote_latest_version": "1.0.5",
       "target_version": "1.0.5",
       "categories": [
         "integrations",
@@ -669,7 +669,10 @@
         "markdown",
         "r2"
       ],
-      "changelog": "Move the public source into the content workflow, preserve the existing safety gates, and refresh repository navigation and source metadata."
+      "changelog": "Move the public source into the content workflow, preserve the existing safety gates, and refresh repository navigation and source metadata.",
+      "submitted_at": "2026-12-14T03:38:26Z",
+      "source_commit": "db428ff08f4f709964ecfe69f7981e5c72b42087",
+      "public_at": "2026-12-14T03:56:25Z"
     }
   ]
 }
