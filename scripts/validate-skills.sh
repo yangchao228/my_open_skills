@@ -98,7 +98,7 @@ else
   [ "$plan_state_dir" = ".clawhub-release-state" ] || error "$release_plan_file state_dir must be .clawhub-release-state"
   [[ "$plan_poll_seconds" =~ ^[1-9][0-9]*$ ]] || error "$release_plan_file poll_interval_seconds must be a positive integer"
   [[ "$plan_timeout_minutes" =~ ^[1-9][0-9]*$ ]] || error "$release_plan_file timeout_minutes must be a positive integer"
-  [ "$plan_reconcile_minutes" = "15" ] || error "$release_plan_file reconcile_interval_minutes must be 15"
+  [ "$plan_reconcile_minutes" = "360" ] || error "$release_plan_file reconcile_interval_minutes must be 360"
   [ "$low_gate" = "submitted" ] || error "$release_plan_file low-risk gate must be submitted"
   [ "$medium_gate" = "submitted" ] || error "$release_plan_file medium-risk gate must be submitted"
   [ "$high_gate" = "submitted" ] || error "$release_plan_file high-risk gate must be submitted"
@@ -619,8 +619,10 @@ fi
 if [ ! -f ".github/workflows/clawhub-release-reconcile.yml" ]; then
   error "missing scheduled ClawHub release reconciliation workflow"
 else
-  grep -Fq 'cron: "7,22,37,52 * * * *"' .github/workflows/clawhub-release-reconcile.yml ||
-    error "ClawHub reconciliation workflow must run every 15 minutes"
+  grep -Eq '^  workflow_dispatch:[[:space:]]*$' .github/workflows/clawhub-release-reconcile.yml ||
+    error "ClawHub reconciliation workflow must support manual runs"
+  grep -Fxq '    - cron: "7 */6 * * *"' .github/workflows/clawhub-release-reconcile.yml ||
+    error "ClawHub reconciliation workflow must run every 6 hours"
   grep -Fq 'uses: actions/checkout@v7' .github/workflows/clawhub-release-reconcile.yml ||
     error "ClawHub reconciliation workflow must use the pinned checkout major"
   grep -Fq 'uses: actions/setup-node@v7' .github/workflows/clawhub-release-reconcile.yml ||

@@ -6,7 +6,7 @@
   "state_dir": ".clawhub-release-state",
   "poll_interval_seconds": 60,
   "timeout_minutes": 90,
-  "reconcile_interval_minutes": 15,
+  "reconcile_interval_minutes": 360,
   "release_gate_policy": {
     "low": "submitted",
     "medium": "submitted",

@@ -29,7 +29,7 @@ The validation script checks:
 - the public language policy defaults to English, English packages declare
   `public_language: "en"` and contain no CJK runtime text, and every temporary
   mixed-language package is recorded as a migration exception
-- local ClawHub state is ignored, all release scripts remain executable, and the 15-minute reconciliation workflow stays pinned
+- local ClawHub state is ignored, all release scripts remain executable, and the reconciliation workflow keeps both its 6-hour schedule and manual trigger
 
 For a safe ClawHub release preflight, run:
 
@@ -45,7 +45,7 @@ For a safe ClawHub release preflight, run:
 ./scripts/clawhub-release-one.sh <slug> --publish --yes --watch
 ```
 
-The watcher resumes independently with `./scripts/clawhub-watch-release.sh <slug> --until public|verified`. It records transient receipts under the ignored `.clawhub-release-state/` directory and reports only state changes. The exact-version install gate uses ClawHub's version file manifest, requires both repository and installed SHA-256 values to match every registry source file, and rejects undeclared installed source paths while ignoring ClawHub-generated metadata and Skill Cards. Run `./scripts/test-clawhub-installed-source.sh` to cover a repository-only omitted file, an installed hash mismatch, and an undeclared installed source path. `./scripts/clawhub-reconcile-releases.sh` promotes submitted releases to public and public releases to verified; the scheduled GitHub Action invokes it every 15 minutes and never uploads a new skill.
+The watcher resumes independently with `./scripts/clawhub-watch-release.sh <slug> --until public|verified`. It records transient receipts under the ignored `.clawhub-release-state/` directory and reports only state changes. The exact-version install gate uses ClawHub's version file manifest, requires both repository and installed SHA-256 values to match every registry source file, and rejects undeclared installed source paths while ignoring ClawHub-generated metadata and Skill Cards. Run `./scripts/test-clawhub-installed-source.sh` to cover a repository-only omitted file, an installed hash mismatch, and an undeclared installed source path. `./scripts/clawhub-reconcile-releases.sh` promotes submitted releases to public and public releases to verified. GitHub Actions runs it every 6 hours or on manual dispatch. It never uploads a new skill.
 
 ClawHub currently allows at most five Topics of at most 48 characters each and normalizes them for catalog discovery. The repository uses a stricter lowercase ASCII kebab-case policy for stable CLI and Markdown handling. Update the release policy and validator together if ClawHub changes its [catalog metadata schema](https://github.com/openclaw/clawhub/blob/main/packages/schema/src/catalogMetadata.ts).
 

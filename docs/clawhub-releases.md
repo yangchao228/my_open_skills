@@ -13,7 +13,7 @@ This ledger is the reader-facing source of truth for one-at-a-time ClawHub relea
 - Publish only from a clean, committed source and pass the source repository, commit, ref, and path to the CLI.
 - Treat a successful ClawHub upload response as `submitted`, then let the platform finish public indexing, security scans, and Skill Card generation asynchronously.
 - Advance the serial release queue after every risk level reaches `submitted`. Public indexing and verification never block later uploads; unresolved versions remain in the reconciliation backlog until they become `verified` or receive a documented skill-specific block.
-- Run the background reconciler every 15 minutes. It may inspect, install, verify, update the plan and ledger, commit, and push; it never uploads a new skill.
+- The background reconciler runs every 6 hours. It can inspect, install, verify, update the plan and ledger, commit, and push. It never uploads a new skill.
 - Treat ClawHub's MIT-0 release license as a distribution rule. Do not publish bundled third-party material when its attribution or license cannot be preserved safely.
 - Publish runtime packages and ClawHub listings in English by default. Keep
   localized project documentation in separate files such as
@@ -103,7 +103,7 @@ The watcher can also resume independently:
 
 Transient preflight, submission, public, inspect, page, install, scan, and Skill Card receipts are written under the ignored `.clawhub-release-state/` directory. The watcher verifies all planned Topics through the public API and the first four Topics rendered by the current page UI, and prints only state changes.
 
-The runner accepts the next `planned` entry after every earlier release has reached `submitted` or a documented `blocked` state, and it acquires an atomic live-publish lock. The scheduled GitHub Action runs at minutes 7, 22, 37, and 52, so platform work never holds the interactive terminal open. Publisher identity, creator-hook, authentication, source, or live-upload failures still stop the sequence.
+The runner accepts the next `planned` entry after every earlier release has reached `submitted` or a documented `blocked` state, and it acquires an atomic live-publish lock. GitHub Actions schedules reconciliation at 00:07, 06:07, 12:07 and 18:07 UTC. To check sooner, select **Actions → ClawHub Release Reconcile → Run workflow** on `main`. Each run advances a release by at most one stage. Publisher identity, creator-hook, authentication, source, or live-upload failures still stop the sequence.
 
 Any plan entry in `submitted` or `public` is part of the deferred verification backlog. The reconciler keeps retrying those entries independently of later uploads:
 
@@ -114,7 +114,8 @@ jq -r '.releases[] | select(.status == "submitted" or .status == "public") | [.o
 ## 中文说明
 
 - 每个 skill 独立执行 dry-run 和发布；ClawHub 接受上传后立即记为 `submitted`，前台任务完成。
-- 后台每 15 分钟核对公开页面、安装和安全结果。Skill Card 缺失只提示，已声明或已安装的卡片必须通过哈希校验。各扫描器的警告独立记录。
+- 后台每 6 小时对账一次，计划在北京时间 02:07、08:07、14:07 和 20:07 运行。需要提前检查时，在 GitHub 的 **Actions → ClawHub Release Reconcile → Run workflow** 选择 `main` 手动触发。每次对账最多推进一个阶段。
+- Skill Card 缺失只提示，已声明或已安装的卡片必须通过哈希校验。各扫描器的警告独立记录。
 - 所有风险等级在达到 `submitted` 后都可以继续下一项；未达到 `public/verified` 的版本进入后台积压清单，后续集中处理。
 - 公开 Skill 运行包和 ClawHub 条目默认使用英文；中文放在
   `README.zh-CN.md` 等项目说明镜像中。描述先写能力和触发条件，再追加对应语言的

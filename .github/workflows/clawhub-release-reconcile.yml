@@ -3,7 +3,7 @@ name: ClawHub Release Reconcile
 on:
   workflow_dispatch:
   schedule:
-    - cron: "7,22,37,52 * * * *"
+    - cron: "7 */6 * * *"
 
 permissions:
   contents: write
