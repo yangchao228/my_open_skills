@@ -648,7 +648,7 @@
       "path": "skills/content/md-img-r2",
       "display_name": "Markdown Images to R2",
       "risk": "high",
-      "status": "planned",
+      "status": "submitted",
       "remote_latest_version": "1.0.6",
       "target_version": "1.0.7",
       "categories": [
@@ -669,7 +669,9 @@
         "markdown",
         "r2"
       ],
-      "changelog": "Check Markdown images by line without R2. Skip code examples, flag invalid files and ambiguous mappings, preview offline replacements and keep numbered backups."
+      "changelog": "Check Markdown images by line without R2. Skip code examples, flag invalid files and ambiguous mappings, preview offline replacements and keep numbered backups.",
+      "submitted_at": "2026-12-14T12:20:43Z",
+      "source_commit": "8aafb15aac177207c7f4c6c6ea410ef1b75ef538"
     }
   ]
 }
