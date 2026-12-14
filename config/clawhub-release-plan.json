@@ -648,8 +648,8 @@
       "path": "skills/content/md-img-r2",
       "display_name": "Markdown Images to R2",
       "risk": "high",
-      "status": "submitted",
-      "remote_latest_version": "1.0.5",
+      "status": "public",
+      "remote_latest_version": "1.0.6",
       "target_version": "1.0.6",
       "categories": [
         "integrations",
@@ -671,7 +671,8 @@
       ],
       "changelog": "Harden uploads with HTTPS, explicit custom origin approval, no redirects, environment-only keys, project boundaries and image signature checks. Use --project-root for shared images. See SKILL.md for migration notes.",
       "submitted_at": "2026-12-14T04:13:10Z",
-      "source_commit": "e6e632f5805c7455c5af456233aa97b027f73578"
+      "source_commit": "e6e632f5805c7455c5af456233aa97b027f73578",
+      "public_at": "2026-12-14T04:53:11Z"
     }
   ]
 }
