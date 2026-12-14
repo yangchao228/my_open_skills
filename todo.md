@@ -330,4 +330,14 @@ Build `my_open_skills` into a public, categorized AI Agent Skills library, and v
 
 [免费版](workbuddy/md-img-r2/README.zh-CN.md) 可在本仓独立构建，Pro 保持私有。修复 4 类问题后，修订包 `56a39cb34ffd…` 通过 21 项离线测试。WorkBuddy 5.13.1 实测两种映射的预览、确认另存、重复预览防覆盖和直链冲突，原稿未改。ClawHub 图片助手 13 项、SkillHub 20 项及全仓校验通过，其他渠道未更新。
 
-原技能线上版本仍为 1.1.1。1.2.0 免费更新表单已核对至最后一步，无独立保存按钮，未确认可跨会话恢复。保留[上架说明](workbuddy/md-img-r2/上架说明.md)和[验收记录](workbuddy/md-img-r2/verification.md)，未提审、未发布。
+准备草稿时原技能线上版本为 1.1.1。1.2.0 免费更新表单已核对至最后一步，无独立保存按钮，未确认可跨会话恢复。保留[上架说明](workbuddy/md-img-r2/上架说明.md)和[验收记录](workbuddy/md-img-r2/verification.md)，当时停在提交审核前。
+
+## 2026-12-14 · 行之技能更新日志，从 WorkBuddy 图片助手 1.2.0 开始
+
+- [x] 对照 1.1.1 和 1.2.0 实际交付包，核实用户可见变化、兼容性和已验证范围。
+- [x] 在每个技能的渠道目录独立维护 CHANGELOG.md，明确用户说明、开发记录与上架状态的分工。
+- [x] 将本次日志和可独立使用的用户说明加入素材包，核对版本、校验和与原代码包一致性。
+
+### Review · 行之技能更新日志
+
+从[图片助手 1.2.0](workbuddy/md-img-r2/CHANGELOG.md)起，按[渠道交付约定](docs/publishing-policy.md#version-history)在新建或升级时记录。此次导出的用户说明只含本版用户文案。21 项功能测试、5 项素材测试和全仓校验通过。独立重建的 13 份文件逐字节一致，代码 ZIP 仍为 `56a39cb34ffd…`，素材包未包含本地草稿。此前后台曾显示 1.2.0 审核中，本次未调整后台或核实上线。

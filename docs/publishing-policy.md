@@ -40,6 +40,42 @@ The WorkBuddy edition of [Xingzhi Markdown Image Checker](../workbuddy/md-img-r2
 retains its Chinese user guidance and bilingual listing fields for that channel.
 Its offline runtime, tests and release files live outside the ClawHub catalog.
 
+## Version history
+
+Starting with WorkBuddy Markdown Image Checker 1.2.0, maintain a separate
+`CHANGELOG.md` for each Xingzhi skill and channel at its next creation or
+update. Keep the log outside the installed files. Use the WorkBuddy project
+directory next to `skill.json`, the SkillHub listing directory next to
+`listing.json`, or `docs/changelogs/clawhub/<slug>/CHANGELOG.md` for ClawHub.
+Use the existing slug and compare with the previous version on that channel.
+
+Prepend entries using the version of the code package and the date of the
+record. Keep one entry per version and preserve earlier entries. The
+[WorkBuddy example](../workbuddy/md-img-r2/CHANGELOG.md) uses this format.
+
+```md
+## vX.Y.Z · YYYY-MM-DD
+
+### 用户更新说明
+
+Explain the change in a familiar task. Include an example and any steps
+needed to keep existing workflows working.
+
+### 开发者记录
+
+Identify the comparison version or initial release. Describe changed inputs,
+outputs, compatibility, fixes, checks performed and remaining limits.
+```
+
+Use the channel's language for the text. Keep the user section self-contained
+so it can be shared on its own. Check both sections against the tested package
+before preparing release materials. Use only the current user section when
+writing a marketplace changelog. Align the English `changelog` in
+`config/clawhub-release-plan.json` or the SkillHub `listing.json` changelog
+with the matching channel's user notes. Keep dated review and publication evidence in
+the channel ledger or verification record. A documentation-only update must
+preserve the tested code archive's SHA-256.
+
 ## Do Not Publish
 
 Do not publish:
